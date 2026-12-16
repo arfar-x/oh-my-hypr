@@ -168,10 +168,44 @@ end
 -- A minimized window that gets focus (dock click, Alt+Tab) returns to the current
 -- workspace instead of opening special:minimized on screen. Runs inside Hyprland.
 local restoredAt = {}  -- address -> true for 400ms; keeps the park hook from re-hiding a just-restored window
+local restoring = false       -- a restore burst is in progress; see below
+local followMouseSaved = nil
+local lastRestoredAddr = nil
 
 hl.on("window.active", function(win)
     if not win or not win.workspace or win.workspace.name ~= "special:minimized" then return end
     local addr = win.address
+    -- Focusing a window inside special:minimized makes that workspace visible, which
+    -- focuses one of its remaining windows and warps the pointer onto the overlap of
+    -- the parked windows: without a guard, one Alt+Tab drags the whole pile onto the
+    -- workspace. During a burst, any further special:minimized activation is that
+    -- chain, not the user: do not move it, put focus back on the window that was
+    -- actually being restored. Hover focus is also off for the burst (the pointer
+    -- warp lands inside the parked windows' rects), and the special workspace is
+    -- force-hidden once its asynchronous activation has landed -- the immediate
+    -- toggle below races it and can hide it before it turns visible again.
+    if restoring then
+        if lastRestoredAddr then
+            hl.dispatch(hl.dsp.focus({ window = "address:" .. lastRestoredAddr }))
+        end
+        return
+    end
+    restoring = true
+    lastRestoredAddr = addr
+    followMouseSaved = hl.get_config("input:follow_mouse")
+    hl.config({ input = { follow_mouse = 0 } })
+    hl.timer(function()
+        local mon = hl.get_active_monitor()
+        if mon and mon.active_special_workspace then
+            hl.dispatch(hl.dsp.workspace.toggle_special("minimized"))
+        end
+        if followMouseSaved ~= nil then
+            hl.config({ input = { follow_mouse = followMouseSaved } })
+            followMouseSaved = nil
+        end
+        restoring = false
+        lastRestoredAddr = nil
+    end, { timeout = 200, type = "oneshot" })
     restoredAt[addr] = true
     hl.timer(function() restoredAt[addr] = nil end, { timeout = 400, type = "oneshot" })
     local mon = hl.get_active_monitor()
@@ -182,6 +216,9 @@ hl.on("window.active", function(win)
         hl.dispatch(hl.dsp.workspace.toggle_special("minimized"))
     end
     hl.dispatch(hl.dsp.focus({ window = "address:" .. win.address }))
+    -- Focus does not raise floating windows; the restored window must end up above
+    -- the other floaters instead of buried behind them.
+    if win.floating then hl.dispatch(hl.dsp.window.bring_to_top()) end
 end)
 
 -- Clicking a tiled window sends overlapping floating windows to the back. Hyprland always

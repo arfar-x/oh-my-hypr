@@ -80,7 +80,7 @@ Pressing any key while Super is held cancels the tap-Super-to-open-launcher acti
 Minimize and show-desktop state handling:
 
 - **Restore on focus.** Focusing a minimized window (dock click, Alt+Tab) restores it through a `window.active` hook in `keybinds.lua`.
-- **Park on click.** Clicking a tiled window (not merely hovering) parks overlapping floating windows the same way, because floating always draws above tiled in Hyprland.
+- **Park on click or focus.** Clicking a tiled window (not merely hovering), or any focus change landing on one — e.g. Alt+Tab away from a floating window — parks overlapping floating windows the same way, because floating always draws above tiled in Hyprland. Alt+Tab back restores them.
 - **Minimize effect.** Minimize plays a shrink-to-dock effect (quickshell `minimizeFx`).
 - **Float toggle.** `Super+Z` resizes to 70% and centres when floating, so the toggle animates, and tags the window `zfloat`.
 - **Border.** A rotating gradient border (primary, tertiary and secondary of the wallpaper palette, with a `borderangle` loop animation in `general.lua`) comes from a rule appended to the matugen `hyprland/colors.lua` template. It follows the wallpaper and shows after the next wallpaper/palette regeneration.

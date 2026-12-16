@@ -215,6 +215,13 @@ end
 hl.bind("mouse:272", function() parkOverlappingFloating(hl.get_active_window()) end,
     { non_consuming = true, description = "Window: park floating windows behind a clicked tiled window" })
 
+-- Same for focus changes from any other source (Alt+Tab picker, focus-last, dock):
+-- when a tiled window becomes active, overlapping floating windows go behind it too.
+-- Alt+Tab back restores them (the window.active hook above moves them to this workspace).
+hl.on("window.active", function(win)
+    if win and not win.floating then parkOverlappingFloating(win) end
+end)
+
 -- Alt+Tab window picker (quickshell altTab module). Hold Alt, Tab cycles, arrows move, release Alt focuses.
 -- While the picker is open we sit in the "alt-tab" submap so Alt+Arrows only navigate the picker;
 -- everywhere else Alt+Arrows keep working in apps. Binds are universal so they work in and out of it.

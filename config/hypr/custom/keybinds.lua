@@ -276,11 +276,13 @@ hl.define_submap("alt-tab", function()
     for key, cmd in pairs({ Left = "left", Right = "right", Up = "up", Down = "down" }) do
         hl.bind("ALT + " .. key, hl.dsp.exec_cmd(qsIpcAlt .. " " .. cmd), { repeating = true })
     end
+    -- ignore_mods: Escape must cancel while Alt is still held; a bind without the
+    -- modifier never fires while a modifier is down.
     hl.bind("Escape", function()
         altTabOpen = false
         hl.dispatch(hl.dsp.submap("reset"))
         hl.dispatch(hl.dsp.exec_cmd(qsIpcAlt .. " cancel"))
-    end)
+    end, { ignore_mods = true })
 end)
 for _, k in ipairs({ "ALT_L", "ALT_R" }) do
     hl.bind(k, function()
@@ -315,7 +317,7 @@ hl.define_submap("display-mode", function()
     for key, cmd in pairs({ Left = "left", Right = "right" }) do
         hl.bind("SUPER + " .. key, hl.dsp.exec_cmd(qsIpcDisp .. " " .. cmd), { repeating = true })
     end
-    hl.bind("Escape", function() displayEnd("cancel") end)
+    hl.bind("Escape", function() displayEnd("cancel") end, { ignore_mods = true })
 end)
 for _, k in ipairs({ "SUPER_L", "SUPER_R" }) do
     hl.bind(k, function() displayEnd("confirm") end,

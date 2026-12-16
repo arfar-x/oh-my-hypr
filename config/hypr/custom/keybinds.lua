@@ -310,6 +310,26 @@ hl.on("window.active", function(win)
     end, { timeout = 120, type = "oneshot" })
 end)
 
+-- Cascade the other two ways a window becomes floating: opened already floating
+-- (dialogs, rule-floated windows) and switched to floating at runtime (app request,
+-- toggle from elsewhere). Super+Z places its own window and skips the second hook.
+hl.on("window.open", function(win)
+    local w = win
+    if type(w) == "string" then
+        w = hl.get_window(w) or hl.get_window("address:" .. w)
+    end
+    if w and w.floating then cascadeFloating(w) end
+end)
+
+hl.on("window.update_state", function(win, changes)
+    if not (changes and changes.float) then return end
+    if win and cascadeSkip[win.address] then
+        cascadeSkip[win.address] = nil
+        return
+    end
+    cascadeFloating(win)
+end)
+
 -- Alt+Tab window picker (quickshell altTab module). Hold Alt, Tab cycles, arrows move, release Alt focuses.
 -- While the picker is open we sit in the "alt-tab" submap so Alt+Arrows only navigate the picker;
 -- everywhere else Alt+Arrows keep working in apps. Binds are universal so they work in and out of it.

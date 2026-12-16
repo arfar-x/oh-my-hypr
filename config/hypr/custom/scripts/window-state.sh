@@ -36,6 +36,10 @@ unminimize)
         sed -i '$d' "$state/minimized"
         if hyprctl clients -j | jq -e --arg a "$addr" '.[]|select(.address==$a and .workspace.name=="special:minimized")' >/dev/null; then
             hyprctl dispatch "hl.dsp.window.move({ workspace = '$cur', window = 'address:$addr' })" >/dev/null
+            # Move focuses the window on its own; make that deterministic, then raise it
+            # above other floaters (focus alone does not change z-order).
+            hyprctl dispatch "hl.dsp.focus({ window = 'address:$addr' })" >/dev/null
+            hyprctl dispatch "hl.dsp.window.bring_to_top()" >/dev/null
             break
         fi
     done

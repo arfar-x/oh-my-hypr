@@ -79,8 +79,27 @@ Scope {
         root.shown = false;
         showTimer.stop();
         failsafe.stop();
-        if (focusSelected && target)
-            Hyprland.dispatch(`hl.dsp.focus({ window = 'address:${target.address}' })`);
+        if (!focusSelected || !target) return;
+        // A window parked on special:minimized must not be focused there: focusing it
+        // makes that workspace visible, which auto-focuses the remaining parked windows
+        // -- they jump up the focus history and the next Alt+Tab picks the wrong window.
+        // Move the target to the current workspace first, then focus it. The parked
+        // state and the workspace are resolved live inside Hyprland, so a stale entry
+        // can neither send the window to the wrong place nor skip the move.
+        Hyprland.dispatch(`hl.dispatch(function()
+            local addr = "address:${target.address}"
+            local w = hl.get_window(addr)
+            local mon = hl.get_active_monitor()
+            if w and mon and mon.active_workspace and w.workspace and w.workspace.name == "special:minimized" then
+                hl.dispatch(hl.dsp.window.move({ workspace = mon.active_workspace.id, window = addr }))
+            end
+            hl.dispatch(hl.dsp.focus({ window = addr }))
+            -- Focus does not raise floating windows; bring_to_top acts on the active
+            -- window (the one just focused), so the selection ends up above other floaters.
+            if w and w.floating then
+                hl.dispatch(hl.dsp.window.bring_to_top())
+            end
+        end)`);
     }
 
     function closeEntry(i) {

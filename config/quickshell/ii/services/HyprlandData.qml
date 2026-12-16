@@ -87,13 +87,29 @@ Singleton {
         updateAll();
     }
 
+    // Focus storms (restore churn, Alt+Tab) fire a burst of events. Starting six hyprctl
+    // processes per event just cancels them out -- a Process ignores running=true while
+    // busy -- so after the storm the trailing updates never land and windowByAddress
+    // freezes on mid-storm data; Alt+Tab then lists windows in the wrong order.
+    // Debounce: one update shortly after the last event, retried if processes were busy.
+    property bool refreshPending: false
+    Timer {
+        id: updateTimer
+        interval: 60
+        onTriggered: {
+            root.refreshPending = false
+            root.updateAll()
+        }
+    }
+
     Connections {
         target: Hyprland
 
         function onRawEvent(event) {
             // console.log("Hyprland raw event:", event.name);
             if (["openlayer", "closelayer", "screencast"].includes(event.name)) return;
-            updateAll()
+            root.refreshPending = true
+            updateTimer.restart()
         }
     }
 
@@ -111,6 +127,7 @@ Singleton {
                 }
                 root.windowByAddress = tempWinByAddress;
                 root.addresses = root.windowList.map(win => win.address);
+                if (root.refreshPending) updateTimer.restart(); // events arrived while busy; catch up
             }
         }
     }

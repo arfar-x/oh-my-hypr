@@ -59,7 +59,7 @@ Written against dots-hyprland commit `2f2a376`.
 | `Super+Shift+Z` | Restore. |
 | `Super+D` | Show desktop. |
 | `Super+Z` | Float / tile. |
-| `Alt+Tab` | Window picker. Hold Alt, Tab cycles, release focuses. |
+| `Alt+Tab` | Window picker. Hold Alt, Tab cycles (arrows move), `Esc` cancels, release focuses. |
 | `Super+Tab` | Workspace cycle with overview preview. |
 | `Super+A` | fuzzel. |
 | `Super+P` | Display mode picker (see [displayMode](#quickshell-windows-and-overlays)). Window pin moves to `Super+Alt+P`. |
@@ -79,10 +79,11 @@ Pressing any key while Super is held cancels the tap-Super-to-open-launcher acti
 
 Minimize and show-desktop state handling:
 
-- **Restore on focus.** Focusing a minimized window (dock click, Alt+Tab) restores it through a `window.active` hook in `keybinds.lua`.
-- **Park on click or focus.** Clicking a tiled window (not merely hovering), or any focus change landing on one — e.g. Alt+Tab away from a floating window — parks overlapping floating windows the same way, because floating always draws above tiled in Hyprland. Alt+Tab back restores them.
+- **Restore on focus.** Minimized windows live on `special:minimized`. Focusing a window inside it makes that hidden workspace visible, which auto-focuses the remaining parked windows — one Alt+Tab dragging the whole pile onto the workspace and scrambling focus history, so the next Alt+Tab picks the wrong window. Both restore paths avoid that: the Alt+Tab picker and the dock move the window to the current workspace *before* focusing it, so the special workspace never becomes visible. Every path also raises the selected window above the other floaters: Hyprland's focus does not change z-order, so a selected floater can otherwise stay buried behind its neighbours; `window.bring_to_top()` (which acts on the active window) does the raise. The `window.active` hook in `keybinds.lua` is the safety net for any other focus source (e.g. the `focus last` fallback when quickshell is down): a burst guard keeps a restore to a single window, puts chained-away focus back, re-hides the special workspace once its asynchronous activation lands, and suspends `follow_mouse` for the burst.
+- **Park on click or focus.** Clicking a tiled window, or Alt+Tab / focus-last landing on one, parks overlapping floating windows the same way, because floating always draws above tiled in Hyprland. Alt+Tab back restores them. Hovering does not park: dispatcher-driven focus warps the pointer to the exact centre of the window it focuses, while follow_mouse hover leaves it wherever the user put it, so the hook (after a short delay, since the warp lands after the focus event) parks only on a centre hit.
 - **Minimize effect.** Minimize plays a shrink-to-dock effect (quickshell `minimizeFx`).
-- **Float toggle.** `Super+Z` resizes to 70% and centres when floating, so the toggle animates, and tags the window `zfloat`.
+- **Float toggle.** `Super+Z` resizes to 70% when floating, so the toggle animates, and tags the window `zfloat`.
+- **Cascade placement.** Floating windows no longer stack dead-centre: every window that becomes floating — opened floating (dialogs, rule-floated), switched at runtime, or floated with `Super+Z` — is placed centre plus 40px steps per floating window already on the workspace, wrapping at the monitor edges, so several at once stay reachable.
 - **Border.** A rotating gradient border (primary, tertiary and secondary of the wallpaper palette, with a `borderangle` loop animation in `general.lua`) comes from a rule appended to the matugen `hyprland/colors.lua` template. It follows the wallpaper and shows after the next wallpaper/palette regeneration.
 
 ### Display modes: `hypr/custom/scripts/display-mode.sh`
@@ -101,7 +102,7 @@ Applies a display mode with `hyprctl eval hl.monitor{...}`: `join | mirror | pri
 | Module | What it does |
 |---|---|
 | `quickshell/ii` | Overview with a browsable app list (`IdleAppBrowser`), category chips, pinned apps and letter sections. |
-| `modules/ii/altTab` | **Alt+Tab picker.** Live thumbnails, minimized windows included, hover close button, frosted background, and one picker per monitor with a short fade. Registered in `panelFamilies/IllogicalImpulseFamily.qml`. |
+| `modules/ii/altTab` | **Alt+Tab picker.** Live thumbnails, minimized windows included (they are moved to the current workspace before focus and raised above the other floaters, see *Restore on focus*), hover close button, frosted background, and one picker per monitor with a short fade. Window order comes from `services/HyprlandData.qml`'s cache, which is debounced after event bursts — without that it freezes on mid-storm data and the picker lists windows in the wrong order. Registered in `panelFamilies/IllogicalImpulseFamily.qml`. |
 | `modules/ii/displayMode` | **`Super+P` display mode picker** in the Alt+Tab card style, with drawn two-monitor icons: *Join Displays (extend)*, *Mirror*, *Primary Only*, *Secondary Only*. Hold Super; `P` (or `Super+Left/Right`) cycles, releasing Super applies, `Esc` cancels. It opens on the current mode, so a quick tap changes nothing. Driven over IPC (`displayMode open\|next\|prev\|left\|right\|confirm\|cancel`) from a submap in `hypr/custom/keybinds.lua`, and registered in `panelFamilies/IllogicalImpulseFamily.qml`. Also available as a `displayMode` quick toggle in the right sidebar's Android-style panel (add it in the panel's edit mode). |
 | `modules/ii/minimizeFx` | A snapshot of the window shrinks toward the dock when minimized. Called over IPC by `window-state.sh`. |
 

@@ -23,6 +23,7 @@
 - [Quickshell: on-screen display](#quickshell-on-screen-display)
 - [Quickshell: settings and services](#quickshell-settings-and-services)
 - [Terminal and recovery](#terminal-and-recovery)
+- [Known limitations and gotchas](#known-limitations-and-gotchas)
 
 ## Quick start
 
@@ -211,3 +212,21 @@ Recovery for when a wedged quickshell takes the whole keybind surface down. Near
 - **Watchdog.** A systemd user timer checks every 30s and restarts only when the shell is proven frozen (IPC silent twice and main thread CPU-pegged). A healthy shell is untouched.
 
 See [RUNBOOK.md](RUNBOOK.md).
+
+## Known limitations and gotchas
+
+Accepted risks, all seen in testing and all self-limiting:
+
+- **`bring_to_top()` raises the active window, not a named target.** The raise is dispatched directly after the focus dispatch, inside the same Lua block, and in every test the active window at that moment was the selected one. If a future change lets another focus win inside that block, the wrong window gets raised. Revisit when Hyprland offers a raise that takes a window address.
+- **The quickshell-down fallback can restore a different parked window than the one intended.** With quickshell stopped, Alt+Tab falls back to `focus last`. Focusing a window inside hidden `special:minimized` races Hyprland's own focus for that workspace: the window that activates first is the one the restore hook moves out. In one test the targeted window lost the race and a neighbour was restored instead. Every normal path (picker, dock, `Super+Shift+Z`) moves the window out before focusing, so the race cannot reach them.
+- **The restore burst guard swallows a second legitimate restore within 200 ms.** Only reachable through the `focus last` fallback now. The guard timer clears itself, so the next press works.
+
+Facts about this stack that cost debugging sessions, recorded so they are not rediscovered:
+
+- Hyprland focus dispatchers do not change floating-window z-order. Raising needs `window.bring_to_top()`, which takes no argument and acts on the active window.
+- A bind without modifiers never fires while any modifier is held. The pickers' `Escape` binds carry `ignore_mods = true` for this reason.
+- Hyprland keycodes are evdev + 8 (Escape = 9, Tab = 23, Alt_L = 64).
+- The pointer warp from a dispatcher focus lands after `window.active` fires. Hooks that compare pointer position must defer: 120 ms in the park hook, 200 ms in the restore guard.
+- `hyprctl dispatch "hl.dispatch(...)"` prints a cosmetic double-wrap error; the side effect still runs.
+- quickshell `Process` ignores a new request while one is running, so event storms freeze naive caches. `HyprlandData` debounces updates (60 ms) and retries when an update was missed while busy.
+- `os.clock()` inside Hyprland Lua measures CPU time, not wall time. Use `hl.timer` or timestamps from the environment.

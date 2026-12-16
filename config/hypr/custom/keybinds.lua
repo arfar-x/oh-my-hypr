@@ -285,8 +285,29 @@ hl.bind("mouse:272", function() parkOverlappingFloating(hl.get_active_window()) 
 -- Same for focus changes from any other source (Alt+Tab picker, focus-last, dock):
 -- when a tiled window becomes active, overlapping floating windows go behind it too.
 -- Alt+Tab back restores them (the window.active hook above moves them to this workspace).
+-- Hover focus must not park: with follow_mouse the pointer crossing a tiled window focuses
+-- it, and that must not make a floating window disappear. Dispatcher-driven focus (Alt+Tab,
+-- focus-last) warps the pointer to the exact centre of the window it focuses; hover leaves
+-- it wherever the user put it, almost surely not the centre. The warp lands *after* this
+-- hook runs, so the centre check is deferred past it; the window must still be active when
+-- the timer fires, or a focus change that beat it to the punch skips the park.
+-- Real clicks park via the mouse:272 bind below.
+local function pointerWarpedToCentre(w)
+    local pos = hl.get_cursor_pos()
+    if not pos then return false end
+    local x, y, ww, hh = rectOf(w)
+    return math.abs(pos.x - (x + ww / 2)) < 0.6 and math.abs(pos.y - (y + hh / 2)) < 0.6
+end
+
 hl.on("window.active", function(win)
-    if win and not win.floating then parkOverlappingFloating(win) end
+    if not win or win.floating then return end
+    local addr = win.address
+    hl.timer(function()
+        local w = hl.get_window("address:" .. addr)
+        if w and w.active and not w.floating and pointerWarpedToCentre(w) then
+            parkOverlappingFloating(w)
+        end
+    end, { timeout = 120, type = "oneshot" })
 end)
 
 -- Alt+Tab window picker (quickshell altTab module). Hold Alt, Tab cycles, arrows move, release Alt focuses.

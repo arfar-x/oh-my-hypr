@@ -59,9 +59,44 @@ hl.bind("SUPER + Up", hl.dsp.window.fullscreen({ mode = "maximized", action = "t
 hl.bind("SUPER + Down", hl.dsp.exec_cmd(windowState .. " minimize"), { description = "Window: Minimize" })
 hl.bind("SUPER + SHIFT + Z", hl.dsp.exec_cmd(windowState .. " unminimize"), { description = "Window: Restore last minimized" })
 hl.bind("SUPER + D", hl.dsp.exec_cmd(windowState .. " show-desktop"), { description = "Show desktop / restore windows" })
+-- Floating windows must not stack: every window that becomes floating is placed at
+-- centre + cascadeStep * (floating windows already on the workspace), wrapping at the
+-- monitor edges, so several at once stay individually reachable.
+local cascadeStep = 40
+local cascadeSkip = {} -- addresses Super+Z placed itself; the update_state hook skips them
+
+local function rectOf(w)
+    local at, sz = w.at, w.size
+    local x, y = at.x or at[1], at.y or at[2]
+    local ww, hh = sz.x or sz[1], sz.y or sz[2]
+    return x, y, ww, hh
+end
+
+local function cascadeFloating(w, ww, wh)
+    if not w or w.pinned or not w.workspace or w.workspace.id < 0 then return end
+    local mon = w.monitor or hl.get_active_monitor()
+    if not mon then return end
+    if not ww or not wh then
+        _, _, ww, wh = rectOf(w)
+    end
+    if not ww or not wh or ww <= 0 or wh <= 0 then return end
+    local others = 0
+    for _, o in ipairs(hl.get_workspace_windows(w.workspace.id)) do
+        if o.floating and o.mapped and not o.pinned and o.address ~= w.address then
+            others = others + 1
+        end
+    end
+    local off = others * cascadeStep
+    local spanX = math.max(1, mon.width - ww)
+    local spanY = math.max(1, mon.height - wh)
+    local x = mon.x + (math.floor(spanX / 2) + off) % spanX
+    local y = mon.y + (math.floor(spanY / 2) + off) % spanY
+    hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = "address:" .. w.address }))
+end
+
 -- Floating a tiled window keeps its geometry, so nothing would visibly happen. Resize it to
--- 70% of the monitor and centre it so windowsMove animates the transition; tiling again
--- animates back into the layout.
+-- 70% of the monitor and cascade it into place so windowsMove animates the transition;
+-- tiling again animates back into the layout.
 hl.bind("SUPER + Z", function()
     local w = hl.get_active_window()
     if not w then return end
@@ -72,11 +107,12 @@ hl.bind("SUPER + Z", function()
     end
     local mon = w.monitor or hl.get_active_monitor()
     hl.dispatch(hl.dsp.window.tag({ tag = "+zfloat", window = "address:" .. w.address }))
+    cascadeSkip[w.address] = true
     hl.dispatch(hl.dsp.window.float({ action = "enable", window = "address:" .. w.address }))
     if mon then
         local tw, th = math.floor(mon.width * 0.7), math.floor(mon.height * 0.7)
         hl.dispatch(hl.dsp.window.resize({ x = tw, y = th, exact = true, window = "address:" .. w.address }))
-        hl.dispatch(hl.dsp.window.center({ window = "address:" .. w.address }))
+        cascadeFloating(w, tw, th)
     end
 end, { description = "Window: Float/Tile" })
 
@@ -223,13 +259,7 @@ end)
 
 -- Clicking a tiled window sends overlapping floating windows to the back. Hyprland always
 -- draws floating above tiled, so they are parked on special:minimized (restore via dock,
--- Alt+Tab or SUPER+SHIFT+Z).
-local function rectOf(w)
-    local at, sz = w.at, w.size
-    local x, y = at.x or at[1], at.y or at[2]
-    local ww, hh = sz.x or sz[1], sz.y or sz[2]
-    return x, y, ww, hh
-end
+-- Alt+Tab or SUPER+SHIFT+Z). rectOf and the cascade helpers are defined above (Super+Z).
 
 local function parkOverlappingFloating(win)
     if not win or win.floating or not win.workspace or not win.workspace.id or win.workspace.id < 0 then return end

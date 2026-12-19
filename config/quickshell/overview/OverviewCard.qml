@@ -27,10 +27,12 @@ Item {
     // reopens popped in without the stagger.
     property real enter: 0
     property string iconSrc: shell.iconFor(card.client?.class ?? "")
-    // Minimized and size-less windows have nothing sane to capture: a screencopy
-    // of them was part of the buffer storm that killed the shell.
-    property bool needsThumb: !card.minimized
-        && (card.client?.size?.[0] ?? 0) > 0
+    // Zero-size windows have nothing sane to capture. Minimized ones do: the
+    // compositor serves the parked surface's buffer, so minimized cards show
+    // live content (soak-tested 20 s open, zero screencopy warnings). An
+    // earlier storm of failed captures killed the shell; do not re-add a
+    // !minimized guard without re-running that soak.
+    property bool needsThumb: (card.client?.size?.[0] ?? 0) > 0
         && (card.client?.size?.[1] ?? 0) > 0
     property real fit: card.needsThumb
         ? Math.min((card.shell.effW - 28) / card.client.size[0], (card.shell.effH - 56) / card.client.size[1])

@@ -35,7 +35,7 @@ Item {
     property bool needsThumb: (card.client?.size?.[0] ?? 0) > 0
         && (card.client?.size?.[1] ?? 0) > 0
     property real fit: card.needsThumb
-        ? Math.min((card.shell.effW - 28) / card.client.size[0], (card.shell.effH - 56) / card.client.size[1])
+        ? Math.min((card.shell.effW - 28) / card.client.size[0], (card.shell.effH - 96) / card.client.size[1])
         : 0
 
     width: card.shell.effW
@@ -91,7 +91,7 @@ Item {
     Item { // thumbnail area: live capture, or a plain icon when nothing is capturable
         id: thumb
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: -8
+        anchors.verticalCenterOffset: -18
         width: card.needsThumb ? card.client.size[0] * card.fit : 64
         height: card.needsThumb ? card.client.size[1] * card.fit : 64
         scale: card.pressed ? 0.97 : (card.hovered ? 1.03 : 1)
@@ -128,18 +128,17 @@ Item {
         }
     }
 
-    Row { // icon + title
+    Column { // icon above title, centered: the folder-grid arrangement
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottomMargin: 4
-        spacing: 8
-        height: 20
+        spacing: 3
         Image {
             visible: card.iconSrc !== ""
             source: card.iconSrc
-            width: 18
-            height: 18
-            anchors.verticalCenter: parent.verticalCenter
+            width: card.iconSrc !== "" ? 36 : 0
+            height: card.iconSrc !== "" ? 36 : 0
+            anchors.horizontalCenter: parent.horizontalCenter
             mipmap: true
         }
         Text {
@@ -148,6 +147,7 @@ Item {
             font.pixelSize: 13
             elide: Text.ElideRight
             width: Math.min(implicitWidth, card.shell.effW - 60)
+            anchors.horizontalCenter: parent.horizontalCenter
         }
     }
 

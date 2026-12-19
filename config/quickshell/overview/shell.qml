@@ -1,0 +1,300 @@
+// Flat window overview (our own, next to ii): double-Super shows every real
+// window as a live thumbnail on one centered plane.
+// Keyboard: arrows/Tab move the highlight, Enter jumps, Delete closes,
+// Esc closes. The highlight (focusIndex) follows hover too.
+// Open/close/toggle: qs -c overview ipc call overview toggle
+// While open, an empty file $XDG_RUNTIME_DIR/overview-open exists so the
+// Hyprland key hook can tell "Super tap closes the overview" from "opens launcher".
+
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
+import Quickshell.Wayland
+
+ShellRoot {
+    id: root
+    property bool open: false
+    property bool shown: false // stays mapped while the fade-out plays
+    property var clients: []
+    property string clientsRaw: "" // last hyprctl JSON; equal input must not rebuild delegates
+    property int activeWorkspaceId: -1
+    property int focusIndex: -1 // keyboard/hover highlight; -1 until resolved on open
+    property string preferredAddr: "" // window active before the overview opened
+    property int cellW: 320
+    property int cellH: 200
+    property int gap: 24
+
+    // Grid geometry: columns are fixed by width, cell size shrinks so every row
+    // fits on screen even with dozens of windows.
+    property int cols: Math.max(1, Math.floor((surface.width * 0.92) / (cellW + gap)))
+    property int rowCount: 1
+    onRowsChanged: {
+        rowCount = Math.max(1, Math.ceil(rows.length / cols))
+        if (!root.open) return
+        if (root.rows.length === 0) root.focusIndex = -1
+        else if (root.focusIndex < 0) {
+            // Keyboard focus starts on the window that was active before the
+            // overview opened; whichever of clients/active-window lands first
+            // resolves it (the other site is the getActiveWindow collector).
+            const i = root.rows.findIndex(r => r.client.address === root.preferredAddr)
+            root.focusIndex = i >= 0 ? i : 0
+        } else if (root.focusIndex > root.rows.length - 1) root.focusIndex = root.rows.length - 1
+    }
+    property real fitScale: Math.min(1, (surface.height * 0.94) / Math.max(1, rowCount * (cellH + gap) - gap))
+    property int effW: Math.round(cellW * fitScale)
+    property int effH: Math.round(cellH * fitScale)
+    property int effGap: Math.round(gap * fitScale)
+    property int blockW: cols * (effW + effGap) - effGap
+    property int blockH: rowCount * (effH + effGap) - effGap
+
+    function refresh() {
+        getClients.running = true
+        getActiveWorkspace.running = true
+    }
+
+    // Icon name for a WM_CLASS, mirroring ii's AppSearch.guessIcon chain
+    // (desktop entry first, then case/name variants) without its fuzzy search.
+    function iconFor(cls) {
+        if (!cls || cls.length === 0) return Quickshell.iconPath("application-x-executable")
+        const entry = DesktopEntries.byId(cls) || DesktopEntries.heuristicLookup(cls)
+        if (entry && Quickshell.hasThemeIcon(entry.icon)) return Quickshell.iconPath(entry.icon)
+        const rev = cls.split(".").slice(-1)[0]
+        const candidates = [cls, cls.toLowerCase(), cls.toLowerCase().replace(/[\s_]+/g, "-"), rev, rev.toLowerCase()]
+        for (const name of candidates)
+            if (Quickshell.hasThemeIcon(name)) return Quickshell.iconPath(name)
+        return Quickshell.iconPath("application-x-executable")
+    }
+
+    // Click-to-jump: close first, focus after the panel is gone. A focus
+    // dispatch sent while the panel holds exclusive keyboard focus gets
+    // undone when the panel unmaps and Hyprland restores the pre-overview
+    // focus, so cross-workspace clicks never jumped.
+    function activateClient(addr, minimized) {
+        if (minimized && activeWorkspaceId >= 0)
+            Hyprland.dispatch(`hl.dsp.window.move({ window = "address:${addr}", workspace = ${activeWorkspaceId}, follow = true })`)
+        root.open = false
+        jumpFocus.addr = addr
+        jumpFocus.restart()
+    }
+
+    Timer {
+        id: jumpFocus
+        interval: 150 // just after closeTimer's 120 ms unmap
+        property string addr
+        onTriggered: Hyprland.dispatch(`hl.dsp.focus({ window = "address:${addr}" })`)
+    }
+
+    onOpenChanged: {
+        stateWriter.command = ["sh", "-c", open
+            ? "echo 1 > \"$XDG_RUNTIME_DIR/overview-open\""
+            : "rm -f \"$XDG_RUNTIME_DIR/overview-open\""]
+        stateWriter.running = true
+        if (open) {
+            shown = true
+            focusIndex = -1
+            preferredAddr = ""
+            refresh()
+            getActiveWindow.running = true
+            pollWs.start()
+        } else {
+            closeTimer.restart()
+            pollWs.stop()
+        }
+    }
+
+    Component.onCompleted: rowCount = Math.max(1, Math.ceil(rows.length / cols))
+
+    Process { id: stateWriter }
+
+    // While the overview is open, a 300 ms poll keeps activeWorkspaceId fresh so
+    // a minimized-window jump after a workspace swipe lands on the right ws.
+    Timer {
+        id: pollWs
+        interval: 300
+        repeat: true
+        onTriggered: getActiveWorkspace.running = true
+    }
+
+    Timer {
+        id: closeTimer
+        interval: 120
+        onTriggered: if (!root.open) root.shown = false
+    }
+
+    // Refresh shortly after Hyprland events, debounced (same idiom as ii's HyprlandData).
+    Timer {
+        id: refreshTimer
+        interval: 80
+        onTriggered: root.refresh()
+    }
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (!root.open || !root.shown) return
+            // A window appearing while the overview is open means something got
+            // launched from the dock/bar (clicks there never reach our surface):
+            // get out of the way instead of trapping the new window.
+            if (event?.name === "openwindow") root.open = false
+            else refreshTimer.restart()
+        }
+    }
+
+    Process {
+        id: getClients
+        command: ["hyprctl", "clients", "-j"]
+        stdout: StdioCollector {
+            id: clientsCollector
+            onStreamFinished: {
+                // Rebuilding the delegate list on every event was allocating a
+                // fresh screencopy buffer per card per event until a Wayland
+                // stride error killed the shell. Same JSON in, no work out.
+                if (clientsCollector.text === root.clientsRaw) return
+                root.clientsRaw = clientsCollector.text
+                try { root.clients = JSON.parse(clientsCollector.text) } catch (e) {}
+            }
+        }
+    }
+    Process {
+        id: getActiveWindow
+        command: ["hyprctl", "activewindow", "-j"]
+        stdout: StdioCollector {
+            id: activeWindowCollector
+            onStreamFinished: {
+                try { root.preferredAddr = JSON.parse(activeWindowCollector.text)?.address ?? "" } catch (e) {}
+                if (root.open && root.focusIndex < 0 && root.rows.length > 0) {
+                    const i = root.rows.findIndex(r => r.client.address === root.preferredAddr)
+                    root.focusIndex = i >= 0 ? i : 0
+                }
+            }
+        }
+    }
+
+    Process {
+        id: getActiveWorkspace
+        command: ["hyprctl", "activeworkspace", "-j"]
+        stdout: StdioCollector {
+            id: activeWorkspaceCollector
+            onStreamFinished: {
+                let id
+                try { id = JSON.parse(activeWorkspaceCollector.text).id } catch (e) { return }
+                // A workspace switch emits no raw event in time, so this poll is
+                // the change signal: a new id means the desktop under the
+                // overview changed and the snapshot is stale.
+                if (id !== root.activeWorkspaceId) root.activeWorkspaceId = id
+            }
+        }
+    }
+
+    // Cards = live toplevels joined with hyprctl client info by address.
+    // special: workspaces stay hidden, except special:minimized (parked floaters),
+    // which get a tag; clicking one moves it back to the active workspace.
+    property var rows: {
+        const byAddr = {}
+        for (const c of root.clients) byAddr[c.address] = c
+        const out = []
+        for (const t of ToplevelManager.toplevels.values) {
+            const c = byAddr["0x" + t.HyprlandToplevel?.address]
+            if (!c) continue
+            const ws = c.workspace?.name ?? ""
+            if (ws.startsWith("special:") && ws !== "special:minimized") continue
+            out.push({ toplevel: t, client: c, minimized: ws === "special:minimized" })
+        }
+        out.sort((a, b) => {
+            if (a.minimized !== b.minimized) return a.minimized ? 1 : -1
+            return (a.client.workspace?.id ?? 99) - (b.client.workspace?.id ?? 99)
+        })
+        return out
+    }
+
+    IpcHandler {
+        target: "overview"
+
+        function toggle() { root.open = !root.open }
+        function open() { root.open = true }
+        function close() { root.open = false }
+    }
+
+    PanelWindow {
+        id: surface
+        visible: root.shown
+        WlrLayershell.namespace: "quickshell:overview-flat"
+        WlrLayershell.layer: WlrLayer.Top
+        // Exclusive, not OnDemand: with OnDemand the compositor kept keyboard focus on the
+        // window below, so Escape never reached us. Exclusive makes the overview modal.
+        WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        color: "transparent"
+        anchors { top: true; bottom: true; left: true; right: true }
+        // Hyprland insets an anchored layer surface by the struts reserved by the
+        // top bar (45 px) and dock (66 px), leaving the desktop unblurred above
+        // and below. Negative margins cancel that so the blur is full-screen.
+        // Re-measure with a row-diff of closed vs open grim if bar/dock resize.
+        margins { top: -45; bottom: -66 }
+
+        Item {
+            id: backdrop
+            anchors.fill: parent
+            focus: true
+            opacity: root.open ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: root.open ? 160 : 100; easing.type: Easing.OutQuad } }
+
+            // The blur itself is the compositor's (layer_rule blur for this
+            // namespace, live and always correct); the dim only tints it and
+            // lifts card contrast.
+            Rectangle { anchors.fill: parent; color: "#700b0b10" }
+
+            MouseArea { anchors.fill: parent; onClicked: root.open = false }
+
+            Keys.onPressed: event => {
+                const n = root.rows.length
+                if (event.key === Qt.Key_Escape) { root.open = false; return }
+                if (n === 0) return
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    const r = root.rows[root.focusIndex]
+                    if (r) root.activateClient(r.client.address, r.minimized)
+                    event.accepted = true
+                    return
+                }
+                if (event.key === Qt.Key_Delete) {
+                    const r = root.rows[root.focusIndex]
+                    if (r) Hyprland.dispatch(`hl.dsp.window.close({ window = "address:${r.client.address}" })`)
+                    event.accepted = true
+                    return
+                }
+                let i = root.focusIndex
+                switch (event.key) {
+                case Qt.Key_Tab: i += (event.modifiers & Qt.ShiftModifier) ? -1 : 1; break
+                case Qt.Key_Right: i += 1; break
+                case Qt.Key_Left: i -= 1; break
+                case Qt.Key_Down: i += root.cols; break
+                case Qt.Key_Up: i -= root.cols; break
+                case Qt.Key_Home: i = 0; break
+                case Qt.Key_End: i = n - 1; break
+                default: return
+                }
+                i = Math.max(0, Math.min(n - 1, i))
+                if (i !== root.focusIndex) { root.focusIndex = i; event.accepted = true }
+            }
+
+            Item {
+                id: grid
+                anchors.fill: parent
+
+                Repeater {
+                    model: root.rows
+                    delegate: OverviewCard {
+                        shell: root
+                        required property var modelData
+                        required property int index
+                        toplevel: modelData.toplevel
+                        client: modelData.client
+                        minimized: modelData.minimized
+                        focused: index === root.focusIndex
+                        x: (surface.width - root.blockW) / 2 + (index % root.cols) * (root.effW + root.effGap)
+                        y: (surface.height - root.blockH) / 2 + Math.floor(index / root.cols) * (root.effH + root.effGap)
+                    }
+                }
+            }
+        }
+    }
+}

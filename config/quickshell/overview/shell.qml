@@ -30,13 +30,16 @@ ShellRoot {
     property int cols: Math.max(1, Math.floor((surface.width * 0.92) / (cellW + gap)))
     property int rowCount: 1
     onRowsChanged: {
+        root.syncRows()
         rowCount = Math.max(1, Math.ceil(rows.length / cols))
         if (!root.open) return
         if (root.rows.length === 0) root.focusIndex = -1
         else if (root.focusIndex < 0) {
             // Keyboard focus starts on the window that was active before the
-            // overview opened; whichever of clients/active-window lands first
-            // resolves it (the other site is the getActiveWindow collector).
+            // overview opened. The activewindow collector sets preferredAddr a
+            // moment after open; resolving to slot 0 before it lands would make
+            // Enter/Delete act on the wrong card, so wait for it.
+            if (!root.preferredAddr) return
             const i = root.rows.findIndex(r => r.client.address === root.preferredAddr)
             root.focusIndex = i >= 0 ? i : 0
         } else if (root.focusIndex > root.rows.length - 1) root.focusIndex = root.rows.length - 1
@@ -103,7 +106,15 @@ ShellRoot {
         }
     }
 
-    Component.onCompleted: rowCount = Math.max(1, Math.ceil(rows.length / cols))
+    Component.onCompleted: {
+        rowCount = Math.max(1, Math.ceil(rows.length / cols))
+        // A previous instance that died while open leaves the marker behind, and
+        // a fresh instance starts closed -- without this sweep the Super tap
+        // state machine keeps "closing" an overview that is not there and every
+        // double-Super silently does nothing.
+        stateWriter.command = ["sh", "-c", "rm -f \"$XDG_RUNTIME_DIR/overview-open\""]
+        stateWriter.running = true
+    }
 
     Process { id: stateWriter }
 
@@ -213,6 +224,58 @@ ShellRoot {
         return out
     }
 
+    // The Repeater's model: one entry per window, roles addr/minimized/slot.
+    // slot is the grid position (index into rows) and drives every card's x/y
+    // and the focus ring; syncRows updates it in place when the order shuffles,
+    // so a reorder glides the survivors instead of re-creating them. Binding
+    // the Repeater straight at rows (a fresh array per refresh), or rebuilding
+    // the model whenever the order diverged, destroyed and re-created every
+    // card: the whole grid replayed its enter animation and every live capture
+    // was re-allocated. Structural model changes happen only when a window
+    // truly appears or vanishes (one append/remove per window).
+    // Only scalars live in the model -- live client data is pulled by the
+    // delegates through clientFor/toplevelFor below. Storing the objects in
+    // ListModel roles does not work on this Qt build: setProperty on a
+    // QObject/variant-map role mis-types the value ("Can't assign to existing
+    // role 'client' of different type") and corrupts the model.
+    ListModel { id: rowModel }
+
+    function clientFor(addr) {
+        for (const c of root.clients) if (c.address === addr) return c
+        return null
+    }
+
+    function toplevelFor(addr) {
+        for (const t of ToplevelManager.toplevels.values)
+            if ("0x" + t.HyprlandToplevel?.address === addr) return t
+        return null
+    }
+
+    function syncRows() {
+        const rows = root.rows
+        const byAddr = {}
+        for (let i = 0; i < rows.length; i++) byAddr[rows[i].client.address] = { row: rows[i], pos: i }
+        // Structural changes ONLY when a window truly appears or vanishes: one
+        // append/remove per window, never a clear-and-rebuild. A reorder is a
+        // slot-role update in place -- the delegates keep living and glide.
+        for (let i = rowModel.count - 1; i >= 0; i--)
+            if (!byAddr[rowModel.get(i).addr]) rowModel.remove(i, 1)
+        for (const addr in byAddr)
+            if (!modelHasAddr(addr))
+                rowModel.append({ addr: addr, minimized: byAddr[addr].row.minimized, slot: byAddr[addr].pos })
+        for (let i = 0; i < rowModel.count; i++) {
+            const e = byAddr[rowModel.get(i).addr]
+            if (!e) continue
+            if (rowModel.get(i).minimized !== e.row.minimized) rowModel.setProperty(i, "minimized", e.row.minimized)
+            if (rowModel.get(i).slot !== e.pos) rowModel.setProperty(i, "slot", e.pos)
+        }
+    }
+
+    function modelHasAddr(addr) {
+        for (let i = 0; i < rowModel.count; i++) if (rowModel.get(i).addr === addr) return true
+        return false
+    }
+
     IpcHandler {
         target: "overview"
 
@@ -287,17 +350,18 @@ ShellRoot {
                 anchors.fill: parent
 
                 Repeater {
-                    model: root.rows
+                    model: rowModel
                     delegate: OverviewCard {
                         shell: root
                         required property var modelData
                         required property int index
-                        toplevel: modelData.toplevel
-                        client: modelData.client
+                        toplevel: root.toplevelFor(modelData.addr)
+                        client: root.clientFor(modelData.addr)
                         minimized: modelData.minimized
-                        focused: index === root.focusIndex
-                        x: (surface.width - root.blockW) / 2 + (index % root.cols) * (root.effW + root.effGap)
-                        y: (surface.height - root.blockH) / 2 + Math.floor(index / root.cols) * (root.effH + root.effGap)
+                        slot: modelData.slot
+                        focused: modelData.slot === root.focusIndex
+                        x: (surface.width - root.blockW) / 2 + (modelData.slot % root.cols) * (root.effW + root.effGap)
+                        y: (surface.height - root.blockH) / 2 + Math.floor(modelData.slot / root.cols) * (root.effH + root.effGap)
                     }
                 }
             }

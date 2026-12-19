@@ -18,6 +18,7 @@ Item {
     property var client
     property bool minimized
     property bool focused
+    property int slot: -1 // grid position (rows order); drives x/y and the ring
     property bool hovered: hover.hovered
     property bool pressed: press.pressed
     // Enter progress, animated explicitly per open. NOT a Behavior: on this
@@ -47,7 +48,7 @@ Item {
     // Stagger on enter (pause then grow), uniform fast fade on exit.
     SequentialAnimation {
         id: enterAnim
-        PauseAnimation { duration: card.shell.open ? Math.min(card.index, 10) * 22 : 0 }
+        PauseAnimation { duration: card.shell.open ? Math.max(0, Math.min(card.index, 10)) * 22 : 0 }
         NumberAnimation { target: card; property: "enter"; to: 1; duration: 200; easing.type: Easing.OutCubic }
     }
     SequentialAnimation {
@@ -62,11 +63,22 @@ Item {
             else exitAnim.restart()
         }
     }
-    Component.onCompleted: if (card.shell.open) enterAnim.restart()
+    Component.onCompleted: {
+        if (card.shell.open) enterAnim.restart()
+        card.glide = true
+    }
+
+    // Position is index-driven: when a card is removed the survivors' index
+    // shifts and this glides them into the new slots instead of teleporting.
+    // Gated off until after creation so a freshly built delegate never flies
+    // in from (0, 0) -- duration 0 is an instant set.
+    property bool glide: false
+    Behavior on x { NumberAnimation { duration: card.glide ? 160 : 0; easing.type: Easing.OutQuad } }
+    Behavior on y { NumberAnimation { duration: card.glide ? 160 : 0; easing.type: Easing.OutQuad } }
 
     // Hover and keyboard share one highlight: moving the mouse over a card
     // makes it the Enter/Delete target.
-    HoverHandler { id: hover; onHoveredChanged: if (hovered && card.shell.open) card.shell.focusIndex = card.index }
+    HoverHandler { id: hover; onHoveredChanged: if (hovered && card.shell.open) card.shell.focusIndex = card.slot }
     MouseArea {
         id: press
         anchors.fill: parent

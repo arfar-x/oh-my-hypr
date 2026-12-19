@@ -20,16 +20,37 @@ if ! command -v hyprctl >/dev/null 2>&1 || ! hyprctl version >/dev/null 2>&1; th
     exit 0
 fi
 
-# Shell not running at all? Let the session's own startup handle it; don't fight it.
-pgrep -x qs >/dev/null 2>&1 || exit 0
-
-# Prove a freeze: the IPC must stay silent twice in a row.
-for _ in 1 2; do
-    if timeout 3 "$QS_BIN" -c "$QS_CONFIG" ipc show >/dev/null 2>&1; then
-        exit 0   # shell answered -> healthy
+# A shell that DIES mid-session stays dead: session startup (execs.lua) only
+# runs at Hyprland launch, and a freeze check cannot see a missing process.
+# Missing = dead = recover. Grace period so we never race boot, when
+# hyprland.start has not spawned the shells yet.
+missing() {
+    ! pgrep -f "^(/usr/bin/)?qs -c $1$" >/dev/null 2>&1
+}
+if missing ii || missing overview; then
+    sleep 5
+    if missing ii || missing overview; then
+        logger -t hypr-shell-watchdog "quickshell missing mid-session; recovering"
+        "$RECOVER" "$QS_CONFIG"
+        exit 0
     fi
-    sleep 1
+fi
+
+# Shell running but possibly frozen? Prove a freeze: the IPC must stay silent
+# twice in a row, for each shell we watch.
+deaf=0
+for cfg in ii overview; do
+    answered=0
+    for _ in 1 2; do
+        if timeout 3 "$QS_BIN" -c "$cfg" ipc show >/dev/null 2>&1; then
+            answered=1
+            break
+        fi
+        sleep 1
+    done
+    (( answered )) || deaf=1
 done
+(( deaf )) || exit 0
 
 # Also require the main thread to actually be pegged, to avoid restarting a shell
 # that is merely busy during startup. If it's not spinning, leave it be.

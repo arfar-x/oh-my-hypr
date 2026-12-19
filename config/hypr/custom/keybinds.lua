@@ -15,40 +15,17 @@ hl.bind("ALT + SHIFT + Tab", hl.dsp.focus({ last = true }), { description = "Win
 
 hl.unbind("SUPER + Tab")
 
--- Cycle workspaces; the overview opens as a preview only if Super is still held
--- after tabPreviewDelay ms without another Tab press, and closes on Super release.
--- toggleReleaseInterrupt stops the Super release from also toggling search.
-local qsIpcSearch = "qs -c $qsConfig ipc call search"
-local tabPreviewDelay = 250
-local tabPreview = false
-local previewShown = false
-local previewTimer = nil
+-- Cycle workspaces only. The hold-preview (ii search previewOpen) is gone on
+-- purpose: opening it stacks capture surfaces that killed the shell on a
+-- Wayland protocol error (exit 255). The flat overview on double-Super is
+-- the visual picker.
 local function cycleWorkspace(target)
     hl.dispatch(hl.dsp.focus({ workspace = target }))
-    tabPreview = true
-    hl.dispatch(hl.dsp.exec_cmd(qsIpcSearch .. " toggleReleaseInterrupt"))
-    if previewShown then return end
-    if previewTimer then previewTimer:set_enabled(false) end
-    previewTimer = hl.timer(function()
-        if not tabPreview then return end
-        previewShown = true
-        hl.dispatch(hl.dsp.exec_cmd(qsIpcSearch .. " previewOpen"))
-    end, { timeout = tabPreviewDelay, type = "oneshot" })
 end
-hl.bind("SUPER + Tab", function() cycleWorkspace("+1") end, { description = "Workspace: Focus next (preview while Super held)" })
-hl.bind("SUPER + SHIFT + Tab", function() cycleWorkspace("-1") end, { description = "Workspace: Focus previous (preview while Super held)" })
-for _, key in ipairs({ "SUPER_L", "SUPER_R" }) do
-    hl.bind(key, function()
-        if not tabPreview then return end
-        tabPreview = false
-        if previewTimer then previewTimer:set_enabled(false) end
-        if previewShown then
-            previewShown = false
-            hl.dispatch(hl.dsp.exec_cmd(qsIpcSearch .. " close"))
-        end
-    end, { release = true, ignore_mods = true, transparent = true })
-end
+hl.bind("SUPER + Tab", function() cycleWorkspace("+1") end, { description = "Workspace: Focus next" })
+hl.bind("SUPER + SHIFT + Tab", function() cycleWorkspace("-1") end, { description = "Workspace: Focus previous" })
 
+local qsIpcSearch = "qs -c $qsConfig ipc call search"
 hl.unbind("SUPER + A")
 hl.bind("SUPER + A", hl.dsp.exec_cmd(qsIpcSearch .. " toggle || pkill fuzzel || fuzzel"), { description = "Launcher: Toggle app launcher (fuzzel if the shell is down)" })
 

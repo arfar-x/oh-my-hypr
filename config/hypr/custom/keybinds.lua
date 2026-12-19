@@ -401,6 +401,19 @@ end
 -- allows catchall inside submaps, so we watch raw key events instead.
 -- keycodes: 133 = Super_L, 134 = Super_R (evdev + 8).
 local superHeld = {}
+-- Super tap state machine: single tap opens the ii launcher (overviewWorkspacesToggle),
+-- double tap opens the flat overview shell. A hold past 500 ms, or any other key while
+-- Super is held, cancels the tap -- same rules the ii QML chain used.
+local superTapTimer = nil
+local superHoldTimer = nil
+local superTapCancelled = false
+-- The overview shell writes/removes this marker while it is open, so a Super tap
+-- can close it instead of opening the launcher on top of it.
+local overviewState = (os.getenv("XDG_RUNTIME_DIR") or "/run/user/1000") .. "/overview-open"
+-- After a Super tap closed the overview, ignore the launcher for a short window so
+-- the second half of a double-Super does not immediately re-open something.
+local superMuted = false
+local superMuteTimer = nil
 hl.on("input.keyboard.key", function(keycode, _, state)
     -- Leave the Super+X resize mode when X or Super is released. The release binds above are
     -- not delivered reliably while a mouse button is held, so this raw event is the safety net.
@@ -419,16 +432,46 @@ hl.on("input.keyboard.key", function(keycode, _, state)
         displayEnd("confirm")
     end
     if keycode == 133 or keycode == 134 then
+        local wasHeld = superHeld[keycode]
         superHeld[keycode] = (state == 1) or nil
+        if state == 1 then
+            superTapCancelled = false
+            if superHoldTimer then superHoldTimer:set_enabled(false) end
+            superHoldTimer = hl.timer(function() superTapCancelled = true end, { timeout = 500, type = "oneshot" })
+        elseif wasHeld then
+            if superHoldTimer then superHoldTimer:set_enabled(false); superHoldTimer = nil end
+            if is_file_exists(overviewState) then
+                -- Super tap while the flat overview is open: close it (respawn-safe),
+                -- never the launcher.
+                if superTapTimer then superTapTimer:set_enabled(false); superTapTimer = nil end
+                hl.dispatch(hl.dsp.exec_cmd("qs -c overview ipc call overview close || qs -c $qsConfig ipc call search previewOpen"))
+                superMuted = true
+                if superMuteTimer then superMuteTimer:set_enabled(false) end
+                superMuteTimer = hl.timer(function() superMuted = false end, { timeout = 450, type = "oneshot" })
+            elseif superTapCancelled then
+                if superTapTimer then superTapTimer:set_enabled(false); superTapTimer = nil end
+            elseif superTapTimer then
+                -- Second release inside 300 ms: double tap -> flat overview. Respawn the
+                -- shell if it is not running; ii grid stays the last-resort fallback.
+                superTapTimer:set_enabled(false); superTapTimer = nil
+                hl.dispatch(hl.dsp.exec_cmd("qs -c overview ipc call overview toggle || (setsid qs -c overview >/dev/null 2>&1 & sleep 0.6; qs -c overview ipc call overview open) || qs -c $qsConfig ipc call search previewOpen"))
+            else
+                superTapTimer = hl.timer(function()
+                    superTapTimer = nil
+                    if superMuted then return end
+                    hl.dispatch(hl.dsp.global("quickshell:overviewWorkspacesToggle"))
+                end, { timeout = 300, type = "oneshot" })
+            end
+        end
     elseif state == 1 and (superHeld[133] or superHeld[134]) then
-        hl.dispatch(hl.dsp.global("quickshell:searchToggleReleaseInterrupt"))
+        superTapCancelled = true
     end
 end)
 
 -- Mouse buttons/scroll with Super held (drag-move/resize, workspace scroll) also count as a
--- Super combo; the raw keyboard hook above can't see them, so cancel the tap-Super launcher here.
+-- Super combo; the raw keyboard hook above can't see them, so cancel the tap here.
 for _, k in ipairs({ "mouse:272", "mouse:273", "mouse:274", "mouse_down", "mouse_up" }) do
-    hl.bind("SUPER + " .. k, hl.dsp.global("quickshell:searchToggleReleaseInterrupt"), { non_consuming = true })
+    hl.bind("SUPER + " .. k, function() superTapCancelled = true end, { non_consuming = true })
 end
 
 

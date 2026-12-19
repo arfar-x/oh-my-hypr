@@ -24,6 +24,17 @@ ShellRoot {
     property int cellW: 320
     property int cellH: 200
     property int gap: 24
+    // Motion tokens: every animation in this shell reads duration from here,
+    // per role (ui-ux-pro-max: shared motion tokens, no copied-everywhere
+    // value). Arrivals decelerate (Out*), departures accelerate (In*).
+    property int moVeilIn: 160
+    property int moVeilOut: 100
+    property int moCardIn: 200
+    property int moCardOut: 90
+    property int moGlide: 160
+    property int moMicro: 120
+    property int moHover: 130
+    property int moStagger: 22
 
     // Grid geometry: columns are fixed by width, cell size shrinks so every row
     // fits on screen even with dozens of windows.
@@ -305,7 +316,12 @@ ShellRoot {
             anchors.fill: parent
             focus: true
             opacity: root.open ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: root.open ? 160 : 100; easing.type: Easing.OutQuad } }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: root.open ? root.moVeilIn : root.moVeilOut
+                    easing.type: root.open ? Easing.OutQuad : Easing.InQuad
+                }
+            }
 
             // The blur itself is the compositor's (layer_rule blur for this
             // namespace, live and always correct); the dim only tints it and

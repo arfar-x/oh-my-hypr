@@ -48,12 +48,12 @@ Item {
     // Stagger on enter (pause then grow), uniform fast fade on exit.
     SequentialAnimation {
         id: enterAnim
-        PauseAnimation { duration: card.shell.open ? Math.max(0, Math.min(card.index, 10)) * 22 : 0 }
-        NumberAnimation { target: card; property: "enter"; to: 1; duration: 200; easing.type: Easing.OutCubic }
+        PauseAnimation { duration: card.shell.open ? Math.max(0, Math.min(card.index, 10)) * card.shell.moStagger : 0 }
+        NumberAnimation { target: card; property: "enter"; to: 1; duration: card.shell.moCardIn; easing.type: Easing.OutCubic }
     }
     SequentialAnimation {
         id: exitAnim
-        NumberAnimation { target: card; property: "enter"; to: 0; duration: 90; easing.type: Easing.OutCubic }
+        NumberAnimation { target: card; property: "enter"; to: 0; duration: card.shell.moCardOut; easing.type: Easing.InQuad }
     }
 
     Connections {
@@ -73,8 +73,8 @@ Item {
     // Gated off until after creation so a freshly built delegate never flies
     // in from (0, 0) -- duration 0 is an instant set.
     property bool glide: false
-    Behavior on x { NumberAnimation { duration: card.glide ? 160 : 0; easing.type: Easing.OutQuad } }
-    Behavior on y { NumberAnimation { duration: card.glide ? 160 : 0; easing.type: Easing.OutQuad } }
+    Behavior on x { NumberAnimation { duration: card.glide ? card.shell.moGlide : 0; easing.type: Easing.OutQuad } }
+    Behavior on y { NumberAnimation { duration: card.glide ? card.shell.moGlide : 0; easing.type: Easing.OutQuad } }
 
     // Hover and keyboard share one highlight: moving the mouse over a card
     // makes it the Enter/Delete target.
@@ -93,7 +93,7 @@ Item {
         width: card.needsThumb ? card.client.size[0] * card.fit : 64
         height: card.needsThumb ? card.client.size[1] * card.fit : 64
         scale: card.pressed ? 0.97 : (card.hovered ? 1.03 : 1)
-        Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutQuad } }
+        Behavior on scale { NumberAnimation { duration: card.shell.moHover; easing.type: Easing.OutQuad } }
 
         layer.enabled: card.needsThumb
         layer.effect: OpacityMask {
@@ -121,8 +121,8 @@ Item {
             // Keyboard focus reads as a brighter, thicker ring than hover.
             border.color: card.focused ? "#eeffffff" : (card.hovered ? "#99ffffff" : "#33ffffff")
             border.width: card.focused ? 2 : 1
-            Behavior on border.color { ColorAnimation { duration: 120 } }
-            Behavior on border.width { NumberAnimation { duration: 120 } }
+            Behavior on border.color { ColorAnimation { duration: card.shell.moMicro } }
+            Behavior on border.width { NumberAnimation { duration: card.shell.moMicro } }
         }
     }
 
@@ -162,7 +162,7 @@ Item {
     Rectangle { // close button (above the card's MouseArea)
         visible: card.hovered || card.focused
         opacity: (card.hovered || card.focused) ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 120 } }
+        Behavior on opacity { NumberAnimation { duration: card.shell.moMicro; easing.type: Easing.OutQuad } }
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: 6

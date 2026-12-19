@@ -60,8 +60,10 @@ trap 'rm -f "$LOCK"' EXIT
         [[ -n "${skip[$pid]:-}" ]] && continue
         kill -9 "$pid" 2>/dev/null
     done
-    # Any client still stuck on the shell's IPC (its command line holds "ipc call").
-    for pid in $(pgrep -f " ipc call " 2>/dev/null); do
+    # Any client still stuck on the shell's IPC: a qs process whose command line
+    # holds "ipc call". Anchored at the qs binary -- an unanchored -f match also
+    # hits unrelated shells that merely mention "ipc call" in their command line.
+    for pid in $(pgrep -f '^(/usr/bin/)?qs .* ipc call ' 2>/dev/null); do
         [[ -n "${skip[$pid]:-}" ]] && continue
         kill -9 "$pid" 2>/dev/null
     done

@@ -74,6 +74,16 @@ trap 'rm -f "$LOCK"' EXIT
     #    setsid puts it in its own session; stdout goes to the recovery log.
     setsid "$QS_BIN" -c "$QS_CONFIG" >>"$LOG" 2>&1 < /dev/null &
 
+    # 3b. The kill above took the flat overview shell down with it; bring it back
+    # so the double-Super gesture still works after a recovery.
+    # Match both launch forms: bare "qs" (manual/nohup) and "/usr/bin/qs"
+    # (this script's setsid). A bare ^qs anchor misses the latter and would
+    # stack a duplicate overview next to a living one.
+    if ! pgrep -f '^(/usr/bin/)?qs -c overview$' >/dev/null 2>&1; then
+        setsid "$QS_BIN" -c overview >>"$LOG" 2>&1 < /dev/null &
+        echo "overview shell restarted"
+    fi
+
     # 4. Wait for the shell's IPC to come back up (or report the failure).
     ok=0
     for _ in $(seq 1 20); do

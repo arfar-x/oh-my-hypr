@@ -171,12 +171,26 @@ Item {
         width: 22
         height: 22
         radius: 11
-        color: "#66000000"
-        border.color: "#44ffffff"
+        scale: closeArea.containsMouse ? 1.12 : 1
+        Behavior on scale { NumberAnimation { duration: card.shell.moMicro; easing.type: Easing.OutQuad } }
+        color: closeArea.containsMouse ? "#b3000000" : "#66000000"
+        Behavior on color { ColorAnimation { duration: card.shell.moMicro } }
+        border.color: closeArea.containsMouse ? "#99ffffff" : "#44ffffff"
         border.width: 1
-        Text { anchors.centerIn: parent; text: "✕"; color: "#eeeeee"; font.pixelSize: 12 }
+        Text {
+            anchors.centerIn: parent
+            text: "✕"
+            color: closeArea.containsMouse ? "#ffffff" : "#eeeeee"
+            font.pixelSize: 12
+            Behavior on color { ColorAnimation { duration: card.shell.moMicro } }
+        }
         MouseArea {
+            id: closeArea
             anchors.fill: parent
+            // hoverEnabled defaults to false: without it the area gets no hover
+            // events, so containsMouse only flips on press and the hover state
+            // (and the pointing-hand cursor) never shows.
+            hoverEnabled: true
             onClicked: Hyprland.dispatch(`hl.dsp.window.close({ window = "address:${card.client.address}" })`)
             cursorShape: Qt.PointingHandCursor
         }

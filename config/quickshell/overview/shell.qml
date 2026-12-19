@@ -136,6 +136,12 @@ ShellRoot {
             // launched from the dock/bar (clicks there never reach our surface):
             // get out of the way instead of trapping the new window.
             if (event?.name === "openwindow") root.open = false
+            // A workspace switch under an open overview (Super+Tab) is the one
+            // moment our live thumbnails churn while another shell stacks
+            // preview captures on top; zero-size capture requests there were
+            // part of the buffer-death chain. The overview is a snapshot of
+            // where you were: close it instead of refreshing across the switch.
+            else if (event?.name === "workspace" || event?.name === "workspacev2") root.open = false
             else refreshTimer.restart()
         }
     }

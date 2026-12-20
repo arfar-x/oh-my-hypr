@@ -36,6 +36,17 @@ ShellRoot {
     property int moHover: 130
     property int moStagger: 22
 
+    // Blur-in veil: Hyprland blurs the surface the moment it maps, and 0.57
+    // removed every runtime knob for blur strength (keyword config gone, layer
+    // animations without usable timing), so the ramp is faked: freeze a sharp
+    // capture of the desktop before the surface maps, then fade the still away
+    // over the already-blurred surface. Reads as blur growing from zero to
+    // full; fades on moVeilIn, the same token the dim it reveals uses.
+    property int veilGen: 0
+    property bool grabbing: false
+    property string veilPath: ""
+    property url veilSource: ""
+
     // Grid geometry: columns are fixed by width, cell size shrinks so every row
     // fits on screen even with dozens of windows.
     property int cols: Math.max(1, Math.floor((surface.width * 0.92) / (cellW + gap)))
@@ -102,10 +113,15 @@ ShellRoot {
     onOpenChanged: {
         stateWriter.command = ["sh", "-c", open
             ? "echo 1 > \"$XDG_RUNTIME_DIR/overview-open\""
-            : "rm -f \"$XDG_RUNTIME_DIR/overview-open\""]
+            : "rm -f \"$XDG_RUNTIME_DIR/overview-open\" \"$XDG_RUNTIME_DIR\"/overview-veil-*"]
         stateWriter.running = true
         if (open) {
             shown = true
+            // Veil appears at full opacity in the first mapped frame (no fade
+            // of its own -- it is the desktop still), then lifts to reveal
+            // the blur underneath.
+            veil.opacity = 1
+            liftVeil.restart()
             focusIndex = -1
             preferredAddr = ""
             refresh()
@@ -122,12 +138,56 @@ ShellRoot {
         // A previous instance that died while open leaves the marker behind, and
         // a fresh instance starts closed -- without this sweep the Super tap
         // state machine keeps "closing" an overview that is not there and every
-        // double-Super silently does nothing.
-        stateWriter.command = ["sh", "-c", "rm -f \"$XDG_RUNTIME_DIR/overview-open\""]
+        // double-Super silently does nothing. Veil stills go with it: a dead
+        // grab would otherwise strand megabytes in the runtime dir.
+        stateWriter.command = ["sh", "-c", "rm -f \"$XDG_RUNTIME_DIR/overview-open\" \"$XDG_RUNTIME_DIR\"/overview-veil-*"]
         stateWriter.running = true
     }
 
     Process { id: stateWriter }
+
+    // Grabbing the still delays open by one capture (~150 ms); that is the
+    // price of a blur ramp the compositor cannot animate itself. While the
+    // grab runs, further open requests are ignored (the desktop is untouched,
+    // so a tap in that window simply does nothing).
+    function tryOpen() {
+        if (root.open || root.grabbing) return
+        root.grabbing = true
+        root.veilGen++
+        // jpeg, not png: on this stack the 1080p png encode costs ~480 ms and
+        // the readback itself is fast (jpeg q85 lands in ~50 ms), so png made
+        // every open wait half a second. Artifacts are moot: the still is
+        // dissolving into the blur while it is on screen.
+        root.veilPath = `${Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"}/overview-veil-${root.veilGen}.jpg`
+        veilGrab.command = ["sh", "-c",
+            `rm -f "$XDG_RUNTIME_DIR"/overview-veil-* && grim -t jpeg -q 85 "$XDG_RUNTIME_DIR/overview-veil-${root.veilGen}.jpg"`]
+        veilGrab.running = true
+        veilTimeout.restart()
+    }
+
+    // Capture failed or hung: map without the veil (blur pops) rather than
+    // never opening.
+    function abandonVeil() {
+        if (!root.grabbing) return
+        root.grabbing = false
+        veilTimeout.stop()
+        root.veilSource = ""
+        root.open = true
+    }
+
+    Process {
+        id: veilGrab
+        onExited: exitCode => {
+            if (exitCode === 0) root.veilSource = root.veilPath
+            else root.abandonVeil()
+        }
+    }
+
+    Timer {
+        id: veilTimeout
+        interval: 900
+        onTriggered: root.abandonVeil()
+    }
 
     // While the overview is open, a 300 ms poll keeps activeWorkspaceId fresh so
     // a minimized-window jump after a workspace swipe lands on the right ws.
@@ -290,8 +350,8 @@ ShellRoot {
     IpcHandler {
         target: "overview"
 
-        function toggle() { root.open = !root.open }
-        function open() { root.open = true }
+        function toggle() { if (root.open) root.open = false; else root.tryOpen() }
+        function open() { root.tryOpen() }
         function close() { root.open = false }
     }
 
@@ -380,6 +440,31 @@ ShellRoot {
                         y: (surface.height - root.blockH) / 2 + Math.floor(modelData.slot / root.cols) * (root.effH + root.effGap)
                     }
                 }
+            }
+
+            // Last sibling so it paints over dim and cards while it lifts.
+            Image {
+                id: veil
+                anchors.fill: parent
+                source: root.veilSource
+                cache: false
+                // The still must be fully loaded before the surface maps, or
+                // the first mapped frame shows the blur with no veil over it.
+                onStatusChanged: {
+                    if (status === Image.Ready && root.grabbing) {
+                        root.grabbing = false
+                        veilTimeout.stop()
+                        root.open = true
+                    } else if (status === Image.Error && root.grabbing) root.abandonVeil()
+                }
+            }
+            NumberAnimation {
+                id: liftVeil
+                target: veil
+                property: "opacity"
+                to: 0
+                duration: root.moVeilIn
+                easing.type: Easing.OutQuad
             }
         }
     }

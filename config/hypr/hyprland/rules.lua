@@ -138,7 +138,10 @@ hl.layer_rule({ match = { namespace = "quickshell:.*" }, blur = true})
 hl.layer_rule({ match = { namespace = "quickshell:.*" }, ignore_alpha = 0.79})
 -- Overview's full-screen backdrop: every covered pixel must take the blur;
 -- the generic 0.79 threshold would skip the dim's 0.44 alpha.
-hl.layer_rule({ match = { namespace = "quickshell:overview-flat" }, ignore_alpha = 0})
+-- No compositor layer animation: the global layersIn popin scaled the whole
+-- surface (blur included) up from a small square. The blur-in ramp is faked
+-- shell-side instead (veil capture in overview/shell.qml), so map instantly.
+hl.layer_rule({ match = { namespace = "quickshell:overview-flat" }, ignore_alpha = 0, no_anim = true})
 -- The overview now spans the strut rows too, so it would cover the bar and
 -- dock; keep that chrome stacked above the overview like Mission Control.
 hl.layer_rule({ match = { namespace = "quickshell:overview-flat" }, order = 1})

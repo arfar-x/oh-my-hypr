@@ -34,10 +34,11 @@
 | Preview removal | `./uninstall.sh --dry-run` | Shows what would be restored or deleted. |
 | Uninstall | `./uninstall.sh` | Restores the stock end-4 version of every file, deletes files this repo added, and has end-4 regenerate the terminal palette. Needs network access to fetch the stock files. |
 
-`install.sh` also installs the packages the customizations need, using `sudo pacman` and `yay`/`paru`, and enables `power-profiles-daemon`:
+`install.sh` also installs the packages the customizations need, using `sudo pacman` and `yay`/`paru`, and enables `power-profiles-daemon`. Every dependency has a minimum version (the version this setup is verified against); everything missing or older is listed once and installed after a single confirmation:
 
-- **Idle settings:** `power-profiles-daemon`, `hypridle`, `brightnessctl`, `jq`
-- **Screensaver:** `kitty`, `cmatrix`, `genact`, `cbonsai`, `hollywood` (the last two from the AUR)
+- **Compositor:** `hyprland` >= 0.57.2 — the `window.update_state` cascade hook in `custom/keybinds.lua` needs it; on 0.56 the config fails to load with `hl.on: unknown event "window.update_state"`
+- **Idle settings:** `power-profiles-daemon` >= 0.30, `hypridle` >= 0.1.8, `brightnessctl` >= 0.5.1, `jq` >= 1.8
+- **Screensaver:** `kitty` >= 0.49, `cmatrix` >= 2.0, `genact` >= 1.6, `cbonsai`, `hollywood` (the last two from the AUR, no version floor)
 
 ## Requirements
 

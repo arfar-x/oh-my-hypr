@@ -7,7 +7,7 @@ Personal customizations layered on a stock [end-4/dots-hyprland](https://github.
 - `config/hypr/custom/*.lua` – user override files that upstream loads and never overwrites. Put new Hyprland behavior here.
 - `config/hypr/hyprland/*.lua`, `hyprlock.conf` – small edits to upstream files. Keep these minimal.
 - `config/quickshell/ii/` – QML edits and additions to the `ii` shell (Alt+Tab picker in `modules/ii/altTab/`, registered in `panelFamilies/IllogicalImpulseFamily.qml`).
-- `install.sh` – copies `config/` into `~/.config`, overwriting only files that differ (idempotent, no backups or leftovers), then runs `hyprctl reload` if anything changed.
+- `install.sh` – copies `config/` into `~/.config`, overwriting only files that differ (idempotent, no backups or leftovers), then runs `hyprctl reload` if anything changed. Its package step checks every dependency against a minimum version (`REPO_DEPS` as `pkg:minver`; hyprland >= 0.57.2 is required by the `window.update_state` hook in `custom/keybinds.lua`) and installs everything missing or too old after a single confirmation. Bump a minimum only together with the config change that requires it.
 - `state/terminal/` – pinned generated terminal palette, installed to `~/.local/state/quickshell/user/generated/terminal/` by `install.sh` (not a `~/.config` mirror).
 - `uninstall.sh` – reverses `install.sh`: restores stock files from end-4/dots-hyprland at the pinned commit (`UPSTREAM_REF`; bump it together with the README commit note), deletes repo-only files, removes the pinned palette. Any new file added under `config/` is handled automatically.
 

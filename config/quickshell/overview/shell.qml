@@ -21,6 +21,7 @@ ShellRoot {
     property int activeWorkspaceId: -1
     property int focusIndex: -1 // keyboard/hover highlight; -1 until resolved on open
     property string preferredAddr: "" // window active before the overview opened
+    property bool activeResolved: false // the activewindow lookup came back (empty counts)
     property int cellW: 320
     property int cellH: 200
     property int gap: 24
@@ -47,21 +48,35 @@ ShellRoot {
     property string veilPath: ""
     property url veilSource: ""
 
+    // Strut insets of the focused monitor, measured from hyprctl (reserved =
+    // [left, top, right, bottom]): Hyprland insets anchored layer surfaces by
+    // them, so negative margins cancel the insets and the blur covers the
+    // whole screen. Measured instead of hardcoded because the bar/dock resize;
+    // one monitor's struts are used, as before.
+    property int strutL: 0
+    property int strutT: 0
+    property int strutR: 0
+    property int strutB: 0
+
     // Grid geometry: columns are fixed by width, cell size shrinks so every row
     // fits on screen even with dozens of windows.
     property int cols: Math.max(1, Math.floor((surface.width * 0.92) / (cellW + gap)))
-    property int rowCount: 1
+    property int rowCount: Math.max(1, Math.ceil(rows.length / cols))
     onRowsChanged: {
         root.syncRows()
-        rowCount = Math.max(1, Math.ceil(rows.length / cols))
         if (!root.open) return
         if (root.rows.length === 0) root.focusIndex = -1
         else if (root.focusIndex < 0) {
             // Keyboard focus starts on the window that was active before the
             // overview opened. The activewindow collector sets preferredAddr a
             // moment after open; resolving to slot 0 before it lands would make
-            // Enter/Delete act on the wrong card, so wait for it.
-            if (!root.preferredAddr) return
+            // Enter/Delete act on the wrong card, so wait for it. In desktop
+            // mode there is no active window: once the lookup has come back
+            // empty, slot 0 is the best answer there is.
+            if (!root.preferredAddr) {
+                if (root.activeResolved) root.focusIndex = 0
+                return
+            }
             const i = root.rows.findIndex(r => r.client.address === root.preferredAddr)
             root.focusIndex = i >= 0 ? i : 0
         } else if (root.focusIndex > root.rows.length - 1) root.focusIndex = root.rows.length - 1
@@ -95,8 +110,8 @@ ShellRoot {
     // dispatch sent while the panel holds exclusive keyboard focus gets
     // undone when the panel unmaps and Hyprland restores the pre-overview
     // focus, so cross-workspace clicks never jumped.
-    function activateClient(addr, minimized) {
-        if (minimized && activeWorkspaceId >= 0)
+    function activateClient(addr, parked) {
+        if (parked !== "" && activeWorkspaceId >= 0)
             Hyprland.dispatch(`hl.dsp.window.move({ window = "address:${addr}", workspace = ${activeWorkspaceId}, follow = true })`)
         root.open = false
         jumpFocus.addr = addr
@@ -111,12 +126,17 @@ ShellRoot {
     }
 
     onOpenChanged: {
-        stateWriter.command = ["sh", "-c", open
-            ? "echo 1 > \"$XDG_RUNTIME_DIR/overview-open\""
-            : "rm -f \"$XDG_RUNTIME_DIR/overview-open\" \"$XDG_RUNTIME_DIR\"/overview-veil-*"]
-        stateWriter.running = true
+        // One writer per direction: re-arming one Process with a new command
+        // while it is still running does not restart it (running=true on a
+        // running process is a no-op), so a close landing inside the open's
+        // spawn window would skip its rm. A stranded marker makes every Super
+        // tap a no-op -- the tap's own close changes nothing, so nothing would
+        // clear it -- until the shell restarts. Separate ids cannot collide.
+        if (open) markerOn.running = true
+        else markerOff.running = true
         if (open) {
             shown = true
+            activeResolved = false
             // Veil appears at full opacity in the first mapped frame (no fade
             // of its own -- it is the desktop still), then lifts to reveal
             // the blur underneath.
@@ -130,21 +150,22 @@ ShellRoot {
         } else {
             closeTimer.restart()
             pollWs.stop()
+            getStruts.running = true
         }
     }
 
     Component.onCompleted: {
-        rowCount = Math.max(1, Math.ceil(rows.length / cols))
         // A previous instance that died while open leaves the marker behind, and
         // a fresh instance starts closed -- without this sweep the Super tap
         // state machine keeps "closing" an overview that is not there and every
         // double-Super silently does nothing. Veil stills go with it: a dead
         // grab would otherwise strand megabytes in the runtime dir.
-        stateWriter.command = ["sh", "-c", "rm -f \"$XDG_RUNTIME_DIR/overview-open\" \"$XDG_RUNTIME_DIR\"/overview-veil-*"]
-        stateWriter.running = true
+        markerOff.running = true
+        getStruts.running = true
     }
 
-    Process { id: stateWriter }
+    Process { id: markerOn; command: ["sh", "-c", "echo 1 > \"$XDG_RUNTIME_DIR/overview-open\""] }
+    Process { id: markerOff; command: ["sh", "-c", "rm -f \"$XDG_RUNTIME_DIR/overview-open\" \"$XDG_RUNTIME_DIR\"/overview-veil-*"] }
 
     // Grabbing the still delays open by one capture (~150 ms); that is the
     // price of a blur ramp the compositor cannot animate itself. While the
@@ -238,8 +259,14 @@ ShellRoot {
                 // fresh screencopy buffer per card per event until a Wayland
                 // stride error killed the shell. Same JSON in, no work out.
                 if (clientsCollector.text === root.clientsRaw) return
-                root.clientsRaw = clientsCollector.text
-                try { root.clients = JSON.parse(clientsCollector.text) } catch (e) {}
+                // Only remember raw after a good parse: a truncated output
+                // must be retried on the next event, not skipped forever as
+                // "same as last time".
+                try {
+                    root.clients = JSON.parse(clientsCollector.text)
+                    root.clientsRaw = clientsCollector.text
+                    root.syncList()
+                } catch (e) {}
             }
         }
     }
@@ -250,10 +277,32 @@ ShellRoot {
             id: activeWindowCollector
             onStreamFinished: {
                 try { root.preferredAddr = JSON.parse(activeWindowCollector.text)?.address ?? "" } catch (e) {}
+                root.activeResolved = true
                 if (root.open && root.focusIndex < 0 && root.rows.length > 0) {
                     const i = root.rows.findIndex(r => r.client.address === root.preferredAddr)
                     root.focusIndex = i >= 0 ? i : 0
                 }
+            }
+        }
+    }
+
+    // Measured at boot and on every close, never while visible: a margin
+    // change under an open overview would resize the blurred surface mid-fade.
+    Process {
+        id: getStruts
+        command: ["hyprctl", "monitors", "-j"]
+        stdout: StdioCollector {
+            id: strutsCollector
+            onStreamFinished: {
+                try {
+                    const ms = JSON.parse(strutsCollector.text)
+                    const m = ms.find(x => x.focused) ?? ms[0]
+                    const r = m?.reserved ?? [0, 0, 0, 0]
+                    root.strutL = r[0] ?? 0
+                    root.strutT = r[1] ?? 0
+                    root.strutR = r[2] ?? 0
+                    root.strutB = r[3] ?? 0
+                } catch (e) {}
             }
         }
     }
@@ -275,9 +324,25 @@ ShellRoot {
     }
 
     // Cards = live toplevels joined with hyprctl client info by address.
-    // special: workspaces stay hidden, except special:minimized (parked floaters),
-    // which get a tag; clicking one moves it back to the active workspace.
-    property var rows: {
+    // special: workspaces stay hidden, except the two this shell parks on:
+    // special:minimized (Super+Down) and special:desktop (Super+D). Both get a
+    // tag; clicking one moves it back to the active workspace.
+    // Card order freezes at first sight: addr -> sequence number, assigned in
+    // syncRows. The sort key below is only a fallback for windows unseen this
+    // session (a first open still groups by workspace); the old key alone
+    // changed whenever a window was parked or restored, so Super+D or
+    // Super+Down reshuffled the grid between opens.
+    property var orderMemo: ({})
+    property int orderSeq: 0
+
+    // Single source of truth for the overview list: `rows` is a plain property
+    // that only syncList() writes, never a binding. As a binding it recomputed
+    // on every clients-JSON mutation, every toplevel change and every orderMemo
+    // write (syncRows mutates orderMemo, invalidating the binding it lives
+    // in): the list cascaded instead of updating once per real change.
+    property var rows: []
+
+    function computeRows() {
         const byAddr = {}
         for (const c of root.clients) byAddr[c.address] = c
         const out = []
@@ -285,17 +350,27 @@ ShellRoot {
             const c = byAddr["0x" + t.HyprlandToplevel?.address]
             if (!c) continue
             const ws = c.workspace?.name ?? ""
-            if (ws.startsWith("special:") && ws !== "special:minimized") continue
-            out.push({ toplevel: t, client: c, minimized: ws === "special:minimized" })
+            if (ws.startsWith("special:") && ws !== "special:minimized" && ws !== "special:desktop") continue
+            out.push({ toplevel: t, client: c, parked: ws === "special:minimized" ? "minimized" : (ws === "special:desktop" ? "desktop" : "") })
         }
         out.sort((a, b) => {
-            if (a.minimized !== b.minimized) return a.minimized ? 1 : -1
+            const sa = root.orderMemo[a.client.address]
+            const sb = root.orderMemo[b.client.address]
+            if (sa !== undefined && sb !== undefined) return sa - sb
+            if (sa !== undefined) return -1
+            if (sb !== undefined) return 1
+            const ap = a.parked !== "", bp = b.parked !== ""
+            if (ap !== bp) return ap ? 1 : -1
             return (a.client.workspace?.id ?? 99) - (b.client.workspace?.id ?? 99)
         })
         return out
     }
 
-    // The Repeater's model: one entry per window, roles addr/minimized/slot.
+    // The one writer of rows. Called when fresh client JSON arrives (see
+    // getClients); open and event refreshes funnel into that.
+    function syncList() { root.rows = root.computeRows() }
+
+    // The Repeater's model: one entry per window, roles addr/parked/slot.
     // slot is the grid position (index into rows) and drives every card's x/y
     // and the focus ring; syncRows updates it in place when the order shuffles,
     // so a reorder glides the survivors instead of re-creating them. Binding
@@ -324,20 +399,31 @@ ShellRoot {
 
     function syncRows() {
         const rows = root.rows
+        // Freeze the order of windows not seen yet, in list order; seen
+        // addresses keep their sequence forever (until the shell restarts).
+        for (let i = 0; i < rows.length; i++) {
+            const a = rows[i].client.address
+            if (root.orderMemo[a] === undefined) root.orderMemo[a] = root.orderSeq++
+        }
         const byAddr = {}
         for (let i = 0; i < rows.length; i++) byAddr[rows[i].client.address] = { row: rows[i], pos: i }
         // Structural changes ONLY when a window truly appears or vanishes: one
         // append/remove per window, never a clear-and-rebuild. A reorder is a
         // slot-role update in place -- the delegates keep living and glide.
         for (let i = rowModel.count - 1; i >= 0; i--)
-            if (!byAddr[rowModel.get(i).addr]) rowModel.remove(i, 1)
+            if (!byAddr[rowModel.get(i).addr]) {
+                // Drop the frozen order slot on a true close: a reused address
+                // (rare) would otherwise inherit a dead window's slot.
+                delete root.orderMemo[rowModel.get(i).addr]
+                rowModel.remove(i, 1)
+            }
         for (const addr in byAddr)
             if (!modelHasAddr(addr))
-                rowModel.append({ addr: addr, minimized: byAddr[addr].row.minimized, slot: byAddr[addr].pos })
+                rowModel.append({ addr: addr, parked: byAddr[addr].row.parked, slot: byAddr[addr].pos })
         for (let i = 0; i < rowModel.count; i++) {
             const e = byAddr[rowModel.get(i).addr]
             if (!e) continue
-            if (rowModel.get(i).minimized !== e.row.minimized) rowModel.setProperty(i, "minimized", e.row.minimized)
+            if (rowModel.get(i).parked !== e.row.parked) rowModel.setProperty(i, "parked", e.row.parked)
             if (rowModel.get(i).slot !== e.pos) rowModel.setProperty(i, "slot", e.pos)
         }
     }
@@ -365,11 +451,16 @@ ShellRoot {
         WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         color: "transparent"
         anchors { top: true; bottom: true; left: true; right: true }
-        // Hyprland insets an anchored layer surface by the struts reserved by the
-        // top bar (45 px) and dock (66 px), leaving the desktop unblurred above
-        // and below. Negative margins cancel that so the blur is full-screen.
-        // Re-measure with a row-diff of closed vs open grim if bar/dock resize.
-        margins { top: -45; bottom: -66 }
+        // Hyprland insets an anchored layer surface by the struts reserved by
+        // the top bar and dock, leaving the desktop unblurred above and below.
+        // Negative margins cancel that so the blur is full-screen; the values
+        // come from getStruts, not constants.
+        margins {
+            left: -root.strutL
+            top: -root.strutT
+            right: -root.strutR
+            bottom: -root.strutB
+        }
 
         Item {
             id: backdrop
@@ -396,7 +487,7 @@ ShellRoot {
                 if (n === 0) return
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     const r = root.rows[root.focusIndex]
-                    if (r) root.activateClient(r.client.address, r.minimized)
+                    if (r) root.activateClient(r.client.address, r.parked)
                     event.accepted = true
                     return
                 }
@@ -433,7 +524,7 @@ ShellRoot {
                         required property int index
                         toplevel: root.toplevelFor(modelData.addr)
                         client: root.clientFor(modelData.addr)
-                        minimized: modelData.minimized
+                        parked: modelData.parked
                         slot: modelData.slot
                         focused: modelData.slot === root.focusIndex
                         x: (surface.width - root.blockW) / 2 + (modelData.slot % root.cols) * (root.effW + root.effGap)

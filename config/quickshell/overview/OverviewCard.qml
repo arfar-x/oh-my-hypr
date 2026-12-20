@@ -16,7 +16,7 @@ Item {
     property var shell
     property var toplevel
     property var client
-    property bool minimized
+    property string parked // "", "minimized" or "desktop": special-workspace parking
     property bool focused
     property int slot: -1 // grid position (rows order); drives x/y and the ring
     property bool hovered: hover.hovered
@@ -27,13 +27,49 @@ Item {
     // reopens popped in without the stagger.
     property real enter: 0
     property string iconSrc: shell.iconFor(card.client?.class ?? "")
-    // Zero-size windows have nothing sane to capture. Minimized ones do: the
-    // compositor serves the parked surface's buffer, so minimized cards show
-    // live content (soak-tested 20 s open, zero screencopy warnings). An
-    // earlier storm of failed captures killed the shell; do not re-add a
-    // !minimized guard without re-running that soak.
+    // Zero-size windows have nothing sane to capture. Parked ones (minimized
+    // or desktop) do: the compositor serves the parked surface's buffer, so
+    // their cards show live content (soak-tested 20 s open, zero screencopy
+    // warnings). An earlier storm of failed captures killed the shell; do not
+    // re-add a parked-guard without re-running that soak.
     property bool needsThumb: (card.client?.size?.[0] ?? 0) > 0
         && (card.client?.size?.[1] ?? 0) > 0
+    // A surface move or retile (park, restore, minimize, resize) ends the
+    // live screencopy recording mid-open: "Ending recording due to screencopy
+    // failure" in the shell log, then a frozen, blank, or freed-buffer
+    // thumbnail. Nulling the source the moment the change is detected keeps
+    // the failure from ever happening (measured: zero failures); re-setting
+    // it after a settle gap starts a fresh session, so the preview comes
+    // back live. The view's `stopped` signal is never emitted on this build,
+    // so the geometry/workspace change -- the exact moment the log shows the
+    // recording dying -- is the only trigger available.
+    property bool capOn: true
+    property var lastSize: null
+    property string lastWs: ""
+    onClientChanged: {
+        if (!card.shell.open || !card.client) return
+        const s = card.client.size ?? [0, 0]
+        const ws = card.client.workspace?.name ?? ""
+        if (card.lastSize
+                && card.lastSize[0] === s[0] && card.lastSize[1] === s[1]
+                && card.lastWs === ws) return
+        const first = !card.lastSize
+        card.lastSize = s
+        card.lastWs = ws
+        if (first) return // first assignment: nothing died, let capture start
+        card.capOn = false
+        capBounce.restart()
+    }
+    Timer {
+        id: capBounce
+        // Settle gap: the retile must finish before the fresh session
+        // attaches, or the attach lands mid-animation and freezes half-grey.
+        // 400 measured best on the restore leg; 150 recovered the park leg
+        // faster but left the restore leg half-grey in testing, and the
+        // half-grey is intermittent at both, so the settle stays at 400.
+        interval: 400
+        onTriggered: card.capOn = true
+    }
     property real fit: card.needsThumb
         ? Math.min((card.shell.effW - 28) / card.client.size[0], (card.shell.effH - 96) / card.client.size[1])
         : 0
@@ -42,7 +78,7 @@ Item {
     height: card.shell.effH
 
     function activate() {
-        card.shell.activateClient(card.client.address, card.minimized)
+        card.shell.activateClient(card.client.address, card.parked)
     }
 
     opacity: card.enter
@@ -61,8 +97,12 @@ Item {
     Connections {
         target: card.shell
         function onOpenChanged() {
-            if (card.shell.open) enterAnim.restart()
-            else exitAnim.restart()
+            if (card.shell.open) {
+                card.capOn = true
+                card.lastSize = card.client?.size ?? null
+                card.lastWs = card.client?.workspace?.name ?? ""
+                enterAnim.restart()
+            } else exitAnim.restart()
         }
     }
     Component.onCompleted: {
@@ -103,13 +143,18 @@ Item {
         }
 
         ScreencopyView {
-            visible: card.needsThumb
+            visible: card.needsThumb && card.capOn
             anchors.fill: parent
-            captureSource: (card.shell.open && card.needsThumb) ? card.toplevel : null
+            captureSource: (card.shell.open && card.needsThumb && card.capOn) ? card.toplevel : null
             live: true
         }
-        Image { // placeholder where a capture would be
-            visible: !card.needsThumb
+        Image { // placeholder where a capture would be; also covers the
+            // bounce gap -- a nulled source renders blank (measured), so the
+            // icon is the graceful look while the fresh session starts.
+            // Fades in over the bounce gap instead of popping.
+            visible: !card.needsThumb || !card.capOn
+            opacity: visible ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: card.shell.moMicro } }
             anchors.centerIn: parent
             width: 48
             height: 48
@@ -151,12 +196,12 @@ Item {
         }
     }
 
-    Text { // parked-floater tag
-        visible: card.minimized
+    Text { // parked-window tag
+        visible: card.parked !== ""
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.margins: 6
-        text: "minimized"
+        text: card.parked === "minimized" ? "minimized" : "desktop"
         font.pixelSize: 10
         color: "#cccccc"
     }

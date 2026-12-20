@@ -47,7 +47,12 @@ unminimize)
 show-desktop)
     if [ -s "$state/desktop" ]; then
         while read -r addr ws; do
-            hyprctl dispatch "hl.dsp.window.move({ workspace = '$ws', window = 'address:$addr', follow = false })" >/dev/null
+            # Only windows still parked on special:desktop: the overview can
+            # restore one mid-desktop-mode, and moving it again would yank it
+            # back to the workspace it already left.
+            hyprctl clients -j | jq -e --arg a "$addr" \
+                '.[]|select(.address==$a and .workspace.name=="special:desktop")' >/dev/null &&
+                hyprctl dispatch "hl.dsp.window.move({ workspace = '$ws', window = 'address:$addr', follow = false })" >/dev/null
         done <"$state/desktop"
         rm -f "$state/desktop"
         [ -n "$(sed -n 1p "$state/desktop-focus" 2>/dev/null)" ] &&

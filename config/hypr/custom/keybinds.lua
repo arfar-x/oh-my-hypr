@@ -50,7 +50,7 @@ local function rectOf(w)
 end
 
 local function cascadeFloating(w, ww, wh)
-    if not w or w.pinned or not w.workspace or w.workspace.id < 0 then return end
+    if not w or w.pinned or not w.workspace or not w.workspace.id or w.workspace.id < 0 then return end
     local mon = w.monitor or hl.get_active_monitor()
     if not mon then return end
     if not ww or not wh then
